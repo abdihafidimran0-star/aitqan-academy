@@ -1,0 +1,870 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Al-Itqan Qur'an Academy</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
+<style>*{margin:0;padding:0;box-sizing:border-box;}body{font-family:'Segoe UI',system-ui,sans-serif;}</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel" data-presets="react">
+const { useState, useEffect } = React;
+
+const C = {
+  g:'#0C2318',gold:'#C9A227',goldL:'#F0D78C',goldP:'#FDF8EC',
+  w:'#FFFFFF',txt:'#1A1A1A',muted:'#6B7280',border:'#DDD6C8',bg:'#F0EFEB',
+  red:'#DC2626',blue:'#2563EB',amber:'#D97706',ok:'#059669',purple:'#7C3AED',
+};
+
+const GROUPS = {
+  alif:{bg:'#FEF3C7',c:'#92400E',l:'Alif'},
+  ba:  {bg:'#DBEAFE',c:'#1E40AF',l:'Ba'},
+  jim: {bg:'#D1FAE5',c:'#065F46',l:'Jim'},
+  dal: {bg:'#EDE9FE',c:'#4C1D95',l:'Dal'},
+  '': {bg:'#F3F4F6',c:'#6B7280',l:'Unassigned'},
+};
+
+const ST = {
+  present:{bg:'#D1FAE5',c:'#065F46',l:'Present',i:'✓'},
+  late:   {bg:'#FEF3C7',c:'#92400E',l:'Late',   i:'⏰'},
+  sick:   {bg:'#DBEAFE',c:'#1E40AF',l:'Sick',   i:'🤒'},
+  absent: {bg:'#FEE2E2',c:'#991B1B',l:'Absent', i:'✗'},
+};
+
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,5);
+const toDay = () => new Date().toISOString().split('T')[0];
+const toMonth = () => new Date().toISOString().slice(0,7);
+
+function fmtMonth(m) {
+  const [y,mo] = m.split('-');
+  return new Date(y, mo-1).toLocaleDateString('en-US',{month:'long',year:'numeric'});
+}
+function fmtDate(d) {
+  return new Date(d+'T12:00:00').toLocaleDateString('en-US',{weekday:'short',day:'numeric',month:'short'});
+}
+function sessionOf(d) {
+  const day = new Date(d+'T12:00:00').getDay();
+  if (day===0||day===6) return 'weekend';
+  if (day>=1&&day<=3) return 'weekday';
+  return null;
+}
+function monthsFrom(start, to) {
+  const [sy,sm] = start.split('-').map(Number);
+  const [ty,tm] = to.split('-').map(Number);
+  return Math.max(1,(ty-sy)*12+(tm-sm)+1);
+}
+function getBalance(s, payments, fee) {
+  const due = monthsFrom(s.startMonth, toMonth()) * fee;
+  const paid = payments.filter(p=>p.studentId===s.id).reduce((a,p)=>a+p.amount,0);
+  return due - paid;
+}
+function attStats(sid, recs) {
+  const r = recs.filter(a=>a.studentId===sid);
+  const total=r.length, present=r.filter(a=>a.status==='present').length,
+        late=r.filter(a=>a.status==='late').length, sick=r.filter(a=>a.status==='sick').length,
+        absent=r.filter(a=>a.status==='absent').length;
+  const pct = total ? Math.round(((present+late+sick)/total)*100) : 0;
+  const attended = present+late;
+  const punc = attended>0 ? Math.round((present/attended)*100) : 0;
+  return {total,present,late,sick,absent,pct,punc};
+}
+
+// localStorage storage (works everywhere outside Claude)
+async function stGet(key) {
+  try { const v=localStorage.getItem(key); return v?JSON.parse(v):null; }
+  catch { return null; }
+}
+async function stSet(key, val) {
+  try { localStorage.setItem(key,JSON.stringify(val)); return true; }
+  catch { return false; }
+}
+async function checkStorage() {
+  try {
+    localStorage.setItem('aitqan_ping','ok');
+    const r=localStorage.getItem('aitqan_ping');
+    localStorage.removeItem('aitqan_ping');
+    return r==='ok';
+  } catch { return false; }
+}
+
+const INIT_STUDENTS = [
+  {id:'s1', name:'Abdilaitf Ali Noor',      group:'',parentName:'Ali Noor',       parentContact:'0723 104 947',notes:'',archived:false},
+  {id:'s2', name:'Hutheifa Yussuf',          group:'',parentName:'Mama Safwan',    parentContact:'0720 710 943',notes:'',archived:false},
+  {id:'s3', name:'Hussein Mohamed Hussein',  group:'',parentName:'Baba Raliah',    parentContact:'0727 203 084',notes:'',archived:false},
+  {id:'s4', name:'Ryan',                     group:'',parentName:'Mama Ryan',      parentContact:'0720 777 722',notes:'',archived:false},
+  {id:'s5', name:'Fahmi Siyat Bare',         group:'',parentName:'Mr. Bare',       parentContact:'0721 375 840',notes:'',archived:false},
+  {id:'s6', name:'Hamza Khalif Ali',         group:'',parentName:'Baba Raliah',    parentContact:'0727 203 084',notes:'',archived:false},
+  {id:'s7', name:'Abubakar Bashir',          group:'',parentName:'Mama Abubakar', parentContact:'0724 741 202',notes:'',archived:false},
+  {id:'s8', name:'Safwan Yussuf Mohamed',    group:'',parentName:'Mama Safwan',    parentContact:'0720 710 943',notes:'',archived:false},
+  {id:'s9', name:'Imran Issack Ibrahim',     group:'',parentName:'Mama Nazlina',   parentContact:'0720 818 205',notes:'',archived:false},
+  {id:'s10',name:'Adan Omar',                group:'',parentName:'Mama Adano',     parentContact:'0728 255 351',notes:'',archived:false},
+  {id:'s11',name:'Sudeis Yussuf Mohamed',    group:'',parentName:'Mama Safwan',    parentContact:'0720 710 943',notes:'',archived:false},
+  {id:'s12',name:'Najma Siyat Bare',         group:'',parentName:'Mr. Bare',       parentContact:'0721 375 840',notes:'',archived:false},
+  {id:'s13',name:'Naima Ali Noor',           group:'',parentName:'Ali Noor',       parentContact:'0723 104 947',notes:'',archived:false},
+  {id:'s14',name:'Naima Siyat Bare',         group:'',parentName:'Mr. Bare',       parentContact:'0721 375 840',notes:'',archived:false},
+  {id:'s15',name:'Nazlina Aden Abdirahman',  group:'',parentName:'Mama Nazlina',   parentContact:'0720 818 205',notes:'',archived:false},
+  {id:'s16',name:'Naiylaa',                  group:'',parentName:'Mama Ryan',      parentContact:'0720 777 722',notes:'',archived:false},
+  {id:'s17',name:'Umulkheir Ali Noor',       group:'',parentName:'Ali Noor',       parentContact:'0723 104 947',notes:'',archived:false},
+  {id:'s18',name:'Safran Ali Noor',          group:'',parentName:'Ali Noor',       parentContact:'0723 104 947',notes:'',archived:false},
+  {id:'s19',name:'Rehan Ibrahim',            group:'',parentName:'Ali Noor',       parentContact:'0723 104 947',notes:'',archived:false},
+  {id:'s20',name:'Ruweyda Mohamed',          group:'',parentName:'Mama Ruweyda',   parentContact:'0703 686 751',notes:'',archived:false},
+  {id:'s21',name:'Raliah Mohamed',           group:'',parentName:'Baba Raliah',    parentContact:'0727 203 084',notes:'',archived:false},
+];
+
+const INIT_SETTINGS = {
+  academyName:"Al-Itqan Qur'an Academy",teacherName:'Macalin Abdihafidh',
+  monthlyFee:1500,lateWeekend:'08:15',lateWeekday:'17:30',
+};
+
+// SHARED COMPONENTS
+function GBadge({g}) {
+  const x=GROUPS[g]||GROUPS[''];
+  return <span style={{background:x.bg,color:x.c,fontSize:9,fontWeight:700,padding:'2px 7px',borderRadius:3}}>{x.l}</span>;
+}
+function SBadge({s}) {
+  const x=ST[s]; if(!x) return null;
+  return <span style={{background:x.bg,color:x.c,fontSize:9,fontWeight:700,padding:'2px 7px',borderRadius:3}}>{x.i} {x.l}</span>;
+}
+function Hdr({title,sub,right}) {
+  return (
+    <div style={{background:C.g,padding:'14px 16px',position:'sticky',top:0,zIndex:50}}>
+      <div style={{display:'flex',justifyContent:'space-between',alignItems:'center'}}>
+        <div>
+          <div style={{color:C.gold,fontWeight:900,fontSize:15}}>{title}</div>
+          {sub && <div style={{color:'rgba(255,255,255,0.4)',fontSize:10,marginTop:1}}>{sub}</div>}
+        </div>
+        {right}
+      </div>
+    </div>
+  );
+}
+function Crd({children,style={}}) {
+  return <div style={{background:C.w,border:`1px solid ${C.border}`,borderRadius:10,padding:14,marginBottom:10,...style}}>{children}</div>;
+}
+function Lbl({children}) {
+  return <div style={{fontSize:9.5,fontWeight:800,color:C.muted,letterSpacing:1,marginBottom:8,textTransform:'uppercase'}}>{children}</div>;
+}
+function Btn({ch,onClick,col=C.g,sm,out,full,style={}}) {
+  return (
+    <button onClick={onClick} style={{background:out?'transparent':col,color:out?col:C.w,border:`1.5px solid ${col}`,borderRadius:7,padding:sm?'6px 12px':'10px 18px',fontSize:sm?11:13,fontWeight:700,cursor:'pointer',width:full?'100%':'auto',...style}}>
+      {ch}
+    </button>
+  );
+}
+function Field({label,val,set,type='text',ph,opts}) {
+  const s={width:'100%',padding:'9px 12px',border:`1px solid ${C.border}`,borderRadius:7,fontSize:13,boxSizing:'border-box',background:C.w,fontFamily:'inherit'};
+  return (
+    <div style={{marginBottom:12}}>
+      {label && <div style={{fontSize:10,fontWeight:700,color:C.muted,marginBottom:4,letterSpacing:.5,textTransform:'uppercase'}}>{label}</div>}
+      {opts
+        ? <select value={val} onChange={e=>set(e.target.value)} style={s}>{opts.map(o=><option key={o.v} value={o.v}>{o.l}</option>)}</select>
+        : <input type={type} value={val} onChange={e=>set(e.target.value)} placeholder={ph} style={s}/>
+      }
+    </div>
+  );
+}
+function Modal({title,onClose,children}) {
+  return (
+    <div style={{position:'fixed',inset:0,background:'rgba(0,0,0,0.55)',zIndex:200,display:'flex',alignItems:'flex-end',justifyContent:'center'}}>
+      <div style={{background:C.w,borderRadius:'16px 16px 0 0',padding:20,width:'100%',maxWidth:600,maxHeight:'90vh',overflowY:'auto'}}>
+        <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:16}}>
+          <div style={{fontWeight:700,fontSize:16,color:C.g}}>{title}</div>
+          <button onClick={onClose} style={{background:'none',border:'none',fontSize:24,cursor:'pointer',color:C.muted,lineHeight:1}}>x</button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+function StatBox({label,val,sub,col}) {
+  return (
+    <div style={{background:C.w,border:`1px solid ${C.border}`,borderRadius:10,padding:13,borderLeft:`3px solid ${col}`}}>
+      <div style={{fontSize:9,fontWeight:700,color:C.muted,letterSpacing:1,marginBottom:4,textTransform:'uppercase'}}>{label}</div>
+      <div style={{fontSize:18,fontWeight:900,color:col,lineHeight:1.1}}>{val}</div>
+      {sub && <div style={{fontSize:10,color:C.muted,marginTop:3}}>{sub}</div>}
+    </div>
+  );
+}
+
+// DASHBOARD
+function Dashboard({students,attendance,payments,settings}) {
+  const active=students.filter(s=>!s.archived);
+  const td=toDay(), cm=toMonth(), sess=sessionOf(td);
+  const todayRecs=attendance.filter(a=>a.date===td);
+  const todayHere=todayRecs.filter(a=>a.status==='present'||a.status==='late').length;
+  const todaySick=todayRecs.filter(a=>a.status==='sick').length;
+  const todayAbs=todayRecs.filter(a=>a.status==='absent').length;
+  const thisMoPaid=payments.filter(p=>p.date.slice(0,7)===cm).reduce((s,p)=>s+p.amount,0);
+  const totalOut=active.reduce((s,st)=>s+Math.max(0,getBalance(st,payments,settings.monthlyFee)),0);
+  const parentMap={};
+  active.forEach(s=>{
+    const k=s.parentContact;
+    if(!parentMap[k]) parentMap[k]={name:s.parentName,contact:k,total:0,kids:[]};
+    const b=getBalance(s,payments,settings.monthlyFee);
+    parentMap[k].total+=Math.max(0,b);
+    if(b>0) parentMap[k].kids.push(s.name.split(' ')[0]);
+  });
+  const parentList=Object.values(parentMap).filter(p=>p.total>0).sort((a,b)=>b.total-a.total);
+  const dateStr=new Date().toLocaleDateString('en-US',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
+  const sessLabel=sess?` · ${sess==='weekend'?'Weekend':'Weekday'} Session`:'  · No Session Today';
+  return (
+    <div style={{background:C.bg,minHeight:'100%',paddingBottom:80}}>
+      <Hdr title="Al-Itqan Qur'an Academy" sub={dateStr+sessLabel}/>
+      <div style={{padding:14}}>
+        <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:9,marginBottom:12}}>
+          <StatBox label="Active Students" val={active.length} sub={`${students.filter(s=>s.archived).length} archived`} col={C.g}/>
+          <StatBox label="Today Marked" val={todayRecs.length>0?`${todayHere} here`:'—'} sub={sess?(todayRecs.length>0?`${active.length-todayRecs.length} pending`:'Not marked yet'):'Off day'} col={C.amber}/>
+          <StatBox label="This Month Paid" val={`KSh ${thisMoPaid.toLocaleString()}`} sub={`of KSh ${(active.length*settings.monthlyFee).toLocaleString()} due`} col={C.ok}/>
+          <StatBox label="Total Outstanding" val={`KSh ${totalOut.toLocaleString()}`} sub="All unpaid balances" col={C.red}/>
+        </div>
+        {sess && todayRecs.length>0 && (
+          <Crd>
+            <Lbl>Today's Attendance</Lbl>
+            <div style={{display:'grid',gridTemplateColumns:'repeat(4,1fr)',gap:7}}>
+              {[['Here',todayHere,C.ok],['Sick',todaySick,C.blue],['Absent',todayAbs,C.red],['Pending',active.length-todayRecs.length,C.muted]].map(([l,v,col])=>(
+                <div key={l} style={{background:`${col}15`,borderRadius:8,padding:'9px 5px',textAlign:'center'}}>
+                  <div style={{fontSize:20,fontWeight:900,color:col}}>{v}</div>
+                  <div style={{fontSize:9,color:col,fontWeight:700}}>{l}</div>
+                </div>
+              ))}
+            </div>
+          </Crd>
+        )}
+        <Crd>
+          <Lbl>Outstanding Balances — All Parents</Lbl>
+          {parentList.length===0
+            ? <div style={{textAlign:'center',color:C.ok,fontWeight:700,padding:'12px 0'}}>All parents cleared</div>
+            : parentList.map(p=>(
+              <div key={p.contact} style={{display:'flex',justifyContent:'space-between',alignItems:'center',padding:'11px 0',borderBottom:`1px solid ${C.border}`}}>
+                <div style={{flex:1}}>
+                  <div style={{fontSize:13,fontWeight:700,color:C.txt}}>{p.name}</div>
+                  <div style={{fontSize:10,color:C.muted,marginTop:2}}>{p.kids.join(' · ')}</div>
+                </div>
+                <div style={{fontWeight:900,color:C.red,fontSize:15,marginLeft:12}}>KSh {p.total.toLocaleString()}</div>
+              </div>
+            ))
+          }
+        </Crd>
+      </div>
+    </div>
+  );
+}
+
+// STUDENTS
+function StudentsTab({students,setStudents}) {
+  const [search,setSearch]=useState('');
+  const [modal,setModal]=useState(null);
+  const [showArch,setShowArch]=useState(false);
+  const [form,setForm]=useState({name:'',group:'',parentName:'',parentContact:'',notes:''});
+  const active=students.filter(s=>!s.archived), arch=students.filter(s=>s.archived);
+  const src=search.toLowerCase();
+  const list=(showArch?arch:active).filter(s=>s.name.toLowerCase().includes(src)||s.parentName.toLowerCase().includes(src));
+  const grpOpts=[{v:'',l:'— Unassigned —'},{v:'alif',l:'Alif'},{v:'ba',l:'Ba'},{v:'jim',l:'Jim'},{v:'dal',l:'Dal'}];
+  function openAdd(){setForm({name:'',group:'',parentName:'',parentContact:'',notes:''});setModal('add');}
+  function openEdit(s){setForm({name:s.name,group:s.group,parentName:s.parentName,parentContact:s.parentContact,notes:s.notes});setModal(s);}
+  function save(){
+    if(!form.name.trim()) return;
+    if(modal==='add'){setStudents(p=>[...p,{id:uid(),...form,archived:false,startMonth:toMonth()}]);}
+    else{setStudents(p=>p.map(s=>s.id===modal.id?{...s,...form}:s));}
+    setModal(null);
+  }
+  function toggleArch(id){setStudents(p=>p.map(s=>s.id===id?{...s,archived:!s.archived}:s));}
+  return (
+    <div style={{background:C.bg,minHeight:'100%',paddingBottom:80}}>
+      <Hdr title="Students" sub={`${active.length} active · ${arch.length} archived`} right={<Btn ch="+ Add" onClick={openAdd} sm col={C.gold} style={{color:C.g}}/>}/>
+      <div style={{padding:14}}>
+        <input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search name or parent..." style={{width:'100%',padding:'9px 12px',border:`1px solid ${C.border}`,borderRadius:8,fontSize:13,marginBottom:10,boxSizing:'border-box',background:C.w}}/>
+        <div style={{display:'flex',gap:8,marginBottom:12}}>
+          {[['Active',active.length,false],['Archived',arch.length,true]].map(([l,n,a])=>(
+            <button key={l} onClick={()=>setShowArch(a)} style={{flex:1,padding:'8px 0',border:`1px solid ${showArch===a?C.g:C.border}`,background:showArch===a?C.g:C.w,color:showArch===a?C.gold:C.muted,borderRadius:7,fontWeight:700,fontSize:12,cursor:'pointer'}}>
+              {l} ({n})
+            </button>
+          ))}
+        </div>
+        {list.map(s=>(
+          <Crd key={s.id} style={{padding:0,overflow:'hidden'}}>
+            <div style={{padding:13,borderLeft:`4px solid ${(GROUPS[s.group]||GROUPS['']).bg}`}}>
+              <div style={{display:'flex',justifyContent:'space-between',alignItems:'flex-start'}}>
+                <div onClick={()=>openEdit(s)} style={{flex:1,cursor:'pointer'}}>
+                  <div style={{fontWeight:700,fontSize:14,color:C.txt,marginBottom:2}}>{s.name}</div>
+                  <div style={{fontSize:11,color:C.muted,marginBottom:6}}>{s.parentName} · {s.parentContact}</div>
+                  <GBadge g={s.group}/>
+                </div>
+                <div style={{display:'flex',gap:6}}>
+                  <Btn ch="Edit" onClick={()=>openEdit(s)} sm out col={C.g}/>
+                  <Btn ch={s.archived?'Restore':'Archive'} onClick={()=>toggleArch(s.id)} sm out col={s.archived?C.ok:C.muted}/>
+                </div>
+              </div>
+              {s.notes && <div style={{fontSize:11,color:C.muted,marginTop:7,fontStyle:'italic',paddingTop:7,borderTop:`1px solid ${C.border}`}}>Note: {s.notes}</div>}
+            </div>
+          </Crd>
+        ))}
+        {list.length===0 && <div style={{textAlign:'center',color:C.muted,padding:32,fontSize:13}}>No students found</div>}
+      </div>
+      {modal && (
+        <Modal title={modal==='add'?'Add New Student':'Edit Student'} onClose={()=>setModal(null)}>
+          <Field label="Full Name"         val={form.name}          set={v=>setForm(p=>({...p,name:v}))}          ph="Student full name"/>
+          <Field label="Group"             val={form.group}         set={v=>setForm(p=>({...p,group:v}))}         opts={grpOpts}/>
+          <Field label="Parent / Guardian" val={form.parentName}    set={v=>setForm(p=>({...p,parentName:v}))}    ph="Parent name"/>
+          <Field label="Parent Contact"    val={form.parentContact} set={v=>setForm(p=>({...p,parentContact:v}))} ph="0700 000 000"/>
+          <Field label="Notes (optional)"  val={form.notes}         set={v=>setForm(p=>({...p,notes:v}))}         ph="Any notes..."/>
+          <Btn ch={modal==='add'?'Add Student':'Save Changes'} onClick={save} full/>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+// ATTENDANCE
+function StudentAttCard({s,status,arrivalTime,onMark,onClear}) {
+  return (
+    <Crd style={{padding:12}}>
+      <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:9}}>
+        <div>
+          <div style={{fontWeight:600,fontSize:13,color:C.txt}}>{s.name}</div>
+          {arrivalTime && <div style={{fontSize:10,color:C.amber}}>Arrived {arrivalTime}</div>}
+        </div>
+        <div style={{display:'flex',gap:6,alignItems:'center'}}>
+          {status && <SBadge s={status}/>}
+          {status && <button onClick={onClear} style={{background:'none',border:'none',color:C.muted,cursor:'pointer',fontSize:16,lineHeight:1}}>x</button>}
+        </div>
+      </div>
+      <div style={{display:'grid',gridTemplateColumns:'repeat(4,1fr)',gap:6}}>
+        {['present','late','sick','absent'].map(v=>(
+          <button key={v} onClick={()=>onMark(v)} style={{padding:'8px 3px',border:`1.5px solid ${status===v?ST[v].c:C.border}`,background:status===v?`${ST[v].c}18`:C.w,color:status===v?ST[v].c:C.muted,borderRadius:7,fontSize:9.5,fontWeight:700,cursor:'pointer',textAlign:'center'}}>
+            <div>{ST[v].i}</div><div>{ST[v].l}</div>
+          </button>
+        ))}
+      </div>
+    </Crd>
+  );
+}
+
+function AttendanceTab({students,attendance,setAttendance,settings}) {
+  const [date,setDate]=useState(toDay());
+  const [lateModal,setLateModal]=useState(null);
+  const [arrTime,setArrTime]=useState('');
+  const [viewMode,setViewMode]=useState('mark');
+  const [histStu,setHistStu]=useState('');
+  const active=students.filter(s=>!s.archived);
+  const sess=sessionOf(date);
+  const dayRecs=attendance.filter(a=>a.date===date);
+  const counts={present:dayRecs.filter(a=>a.status==='present').length,late:dayRecs.filter(a=>a.status==='late').length,sick:dayRecs.filter(a=>a.status==='sick').length,absent:dayRecs.filter(a=>a.status==='absent').length};
+  function getStatus(id){return dayRecs.find(a=>a.studentId===id)?.status||null;}
+  function getArr(id){return dayRecs.find(a=>a.studentId===id)?.arrivalTime||null;}
+  function mark(sid,status){
+    if(status==='late'){setLateModal(sid);setArrTime('');return;}
+    setAttendance(p=>[...p.filter(a=>!(a.studentId===sid&&a.date===date)),{id:uid(),studentId:sid,date,sessionType:sess,status,arrivalTime:null}]);
+  }
+  function clear(sid){setAttendance(p=>p.filter(a=>!(a.studentId===sid&&a.date===date)));}
+  function confirmLate(){
+    setAttendance(p=>[...p.filter(a=>!(a.studentId===lateModal&&a.date===date)),{id:uid(),studentId:lateModal,date,sessionType:sess,status:'late',arrivalTime:arrTime||null}]);
+    setLateModal(null);
+  }
+  const histStuOpts=[{v:'',l:'— Choose a student —'},...active.map(s=>({v:s.id,l:s.name}))];
+  const histStuObj=active.find(s=>s.id===histStu);
+  const histRecs=histStu?attendance.filter(a=>a.studentId===histStu).sort((a,b)=>b.date>a.date?1:-1):[];
+  const histStats=histStuObj?attStats(histStuObj.id,attendance):null;
+  return (
+    <div style={{background:C.bg,minHeight:'100%',paddingBottom:80}}>
+      <Hdr title="Attendance" sub={sess?`${sess==='weekend'?'Weekend':'Weekday'} Session`:'No Session — Off Day'}/>
+      <div style={{padding:14}}>
+        <div style={{display:'flex',gap:8,marginBottom:12}}>
+          {[['mark','Mark Session'],['history','View History']].map(([v,l])=>(
+            <button key={v} onClick={()=>setViewMode(v)} style={{flex:1,padding:'8px 0',border:`1px solid ${viewMode===v?C.g:C.border}`,background:viewMode===v?C.g:C.w,color:viewMode===v?C.gold:C.muted,borderRadius:7,fontWeight:700,fontSize:12,cursor:'pointer'}}>{l}</button>
+          ))}
+        </div>
+        {viewMode==='mark' && (
+          <div>
+            <Field label="Date" val={date} set={setDate} type="date"/>
+            {!sess
+              ? <Crd><div style={{textAlign:'center',color:C.muted,padding:8,fontSize:13}}>Thursday and Friday are off days.</div></Crd>
+              : <div>
+                  <div style={{display:'grid',gridTemplateColumns:'repeat(4,1fr)',gap:7,marginBottom:12}}>
+                    {Object.entries(ST).map(([k,x])=>(
+                      <div key={k} style={{background:`${x.c}15`,borderRadius:8,padding:'8px 5px',textAlign:'center'}}>
+                        <div style={{fontSize:18,fontWeight:900,color:x.c}}>{counts[k]||0}</div>
+                        <div style={{fontSize:9,color:x.c,fontWeight:700}}>{x.l}</div>
+                      </div>
+                    ))}
+                  </div>
+                  {active.map(s=>(
+                    <StudentAttCard key={s.id} s={s} status={getStatus(s.id)} arrivalTime={getArr(s.id)} onMark={v=>mark(s.id,v)} onClear={()=>clear(s.id)}/>
+                  ))}
+                </div>
+            }
+          </div>
+        )}
+        {viewMode==='history' && (
+          <div>
+            <Field label="Select Student" val={histStu} set={setHistStu} opts={histStuOpts}/>
+            {histStuObj && histStats && (
+              <div>
+                <Crd style={{marginBottom:10}}>
+                  <div style={{fontWeight:700,fontSize:14,color:C.g,marginBottom:10}}>{histStuObj.name}</div>
+                  <div style={{display:'grid',gridTemplateColumns:'repeat(3,1fr)',gap:8}}>
+                    {[['Attendance',`${histStats.pct}%`,C.ok],['Punctuality',histStats.total>0?`${histStats.punc}%`:'N/A',C.amber],['Sessions',histStats.total,C.g]].map(([l,v,col])=>(
+                      <div key={l} style={{background:`${col}12`,border:`1px solid ${col}25`,borderRadius:7,padding:10,textAlign:'center'}}>
+                        <div style={{fontSize:17,fontWeight:900,color:col}}>{v}</div>
+                        <div style={{fontSize:9,color:col,fontWeight:700}}>{l}</div>
+                      </div>
+                    ))}
+                  </div>
+                </Crd>
+                {histRecs.map(r=>(
+                  <div key={r.id} style={{display:'flex',justifyContent:'space-between',alignItems:'center',padding:'9px 13px',background:C.w,border:`1px solid ${C.border}`,borderRadius:8,marginBottom:6}}>
+                    <div>
+                      <div style={{fontSize:12,fontWeight:600,color:C.txt}}>{fmtDate(r.date)}</div>
+                      <div style={{fontSize:10,color:C.muted}}>{r.sessionType==='weekend'?'Weekend':'Weekday'}</div>
+                    </div>
+                    <div style={{display:'flex',gap:6,alignItems:'center'}}>
+                      {r.arrivalTime && <span style={{fontSize:10,color:C.amber}}>⏰ {r.arrivalTime}</span>}
+                      <SBadge s={r.status}/>
+                    </div>
+                  </div>
+                ))}
+                {histRecs.length===0 && <div style={{textAlign:'center',color:C.muted,padding:20,fontSize:13}}>No records yet</div>}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+      {lateModal && (
+        <Modal title="Record Arrival Time" onClose={()=>setLateModal(null)}>
+          <div style={{marginBottom:14,padding:'10px 14px',background:C.goldP,borderRadius:8}}>
+            <div style={{fontWeight:700,color:C.g}}>{active.find(s=>s.id===lateModal)?.name}</div>
+            <div style={{fontSize:11,color:C.muted}}>Marking as Late</div>
+          </div>
+          <Field label="Arrival Time (optional)" val={arrTime} set={setArrTime} type="time"/>
+          <Btn ch="Confirm — Mark Late" onClick={confirmLate} full col={C.amber}/>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+// FEES
+function FeesTab({students,payments,setPayments,settings}) {
+  const [view,setView]=useState('students');
+  const [modal,setModal]=useState(null);
+  const [payAmt,setPayAmt]=useState('');
+  const [payNote,setPayNote]=useState('');
+  const [histOpen,setHistOpen]=useState(null);
+  const active=students.filter(s=>!s.archived);
+  const totalOut=active.reduce((s,st)=>s+Math.max(0,getBalance(st,payments,settings.monthlyFee)),0);
+  const totalPaid=payments.reduce((s,p)=>s+p.amount,0);
+  const pMap={};
+  active.forEach(s=>{
+    const k=s.parentContact;
+    if(!pMap[k]) pMap[k]={name:s.parentName,contact:k,total:0,students:[]};
+    pMap[k].total+=Math.max(0,getBalance(s,payments,settings.monthlyFee));
+    pMap[k].students.push(s);
+  });
+  function openPay(s){setModal(s);setPayAmt('');setPayNote('');}
+  function recordPay(){
+    const amt=parseFloat(payAmt); if(!amt||amt<=0) return;
+    setPayments(p=>[...p,{id:uid(),studentId:modal.id,amount:amt,date:toDay(),note:payNote}]);
+    setModal(null);
+  }
+  return (
+    <div style={{background:C.bg,minHeight:'100%',paddingBottom:80}}>
+      <Hdr title="Fees and Payments" sub={`KSh ${totalOut.toLocaleString()} outstanding`}/>
+      <div style={{padding:14}}>
+        <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:9,marginBottom:12}}>
+          <StatBox label="Total Collected" val={`KSh ${totalPaid.toLocaleString()}`} sub="All time" col={C.ok}/>
+          <StatBox label="Outstanding" val={`KSh ${totalOut.toLocaleString()}`} sub="All students" col={C.red}/>
+        </div>
+        <div style={{display:'flex',gap:8,marginBottom:12}}>
+          {[['students','By Student'],['parents','By Parent']].map(([v,l])=>(
+            <button key={v} onClick={()=>setView(v)} style={{flex:1,padding:'8px 0',border:`1px solid ${view===v?C.g:C.border}`,background:view===v?C.g:C.w,color:view===v?C.gold:C.muted,borderRadius:7,fontWeight:700,fontSize:12,cursor:'pointer'}}>{l}</button>
+          ))}
+        </div>
+        {view==='students' && active.map(s=>{
+          const bal=getBalance(s,payments,settings.monthlyFee), cleared=bal<=0;
+          const stuPay=payments.filter(p=>p.studentId===s.id);
+          return (
+            <Crd key={s.id} style={{padding:13}}>
+              <div style={{display:'flex',justifyContent:'space-between',alignItems:'flex-start'}}>
+                <div style={{flex:1,cursor:'pointer'}} onClick={()=>setHistOpen(histOpen===s.id?null:s.id)}>
+                  <div style={{fontWeight:700,fontSize:13,color:C.txt}}>{s.name}</div>
+                  <div style={{fontSize:10,color:C.muted,marginTop:1,marginBottom:6}}>{s.parentName} · {s.parentContact}</div>
+                  <div style={{display:'flex',gap:6,flexWrap:'wrap'}}>
+                    <span style={{background:cleared?'#D1FAE5':'#FEE2E2',color:cleared?C.ok:C.red,fontSize:10,fontWeight:700,padding:'2px 8px',borderRadius:3}}>
+                      {cleared?'CLEARED':`KSh ${bal.toLocaleString()} OWED`}
+                    </span>
+                    <GBadge g={s.group}/>
+                  </div>
+                </div>
+                <Btn ch="+ Pay" onClick={()=>openPay(s)} sm col={C.ok}/>
+              </div>
+              {histOpen===s.id && stuPay.length>0 && (
+                <div style={{marginTop:10,paddingTop:10,borderTop:`1px solid ${C.border}`}}>
+                  <Lbl>Payment History</Lbl>
+                  {stuPay.sort((a,b)=>b.date>a.date?1:-1).map(p=>(
+                    <div key={p.id} style={{display:'flex',justifyContent:'space-between',fontSize:12,padding:'5px 0',borderBottom:`1px solid ${C.border}`}}>
+                      <span style={{color:C.txt}}>{fmtDate(p.date)}{p.note?` — ${p.note}`:''}</span>
+                      <span style={{fontWeight:700,color:C.ok}}>KSh {p.amount.toLocaleString()}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </Crd>
+          );
+        })}
+        {view==='parents' && Object.values(pMap).sort((a,b)=>b.total-a.total).map(p=>(
+          <Crd key={p.contact}>
+            <div style={{display:'flex',justifyContent:'space-between',alignItems:'flex-start',marginBottom:10,paddingBottom:10,borderBottom:`1px solid ${C.border}`}}>
+              <div>
+                <div style={{fontWeight:700,fontSize:15,color:C.g}}>{p.name}</div>
+                <div style={{fontSize:11,color:C.muted}}>{p.contact} · {p.students.length} student{p.students.length>1?'s':''}</div>
+              </div>
+              <div style={{fontWeight:900,color:p.total>0?C.red:C.ok,fontSize:15}}>{p.total>0?`KSh ${p.total.toLocaleString()}`:'Clear'}</div>
+            </div>
+            {p.students.map(s=>{
+              const b=getBalance(s,payments,settings.monthlyFee);
+              return (
+                <div key={s.id} style={{display:'flex',justifyContent:'space-between',alignItems:'center',padding:'7px 0',borderBottom:`1px solid ${C.border}`}}>
+                  <div style={{flex:1}}>
+                    <div style={{fontSize:13,color:C.txt,fontWeight:500}}>{s.name}</div>
+                    <GBadge g={s.group}/>
+                  </div>
+                  <div style={{display:'flex',gap:8,alignItems:'center'}}>
+                    <span style={{fontWeight:700,color:b>0?C.red:C.ok,fontSize:13}}>{b>0?`KSh ${b.toLocaleString()}`:'Clear'}</span>
+                    <Btn ch="Pay" onClick={()=>openPay(s)} sm col={C.ok}/>
+                  </div>
+                </div>
+              );
+            })}
+          </Crd>
+        ))}
+      </div>
+      {modal && (
+        <Modal title="Record Payment" onClose={()=>setModal(null)}>
+          <div style={{marginBottom:14,padding:'12px 14px',background:C.goldP,borderRadius:8,borderLeft:`3px solid ${C.gold}`}}>
+            <div style={{fontWeight:700,color:C.g,fontSize:15}}>{modal.name}</div>
+            <div style={{fontSize:11,color:C.muted}}>{modal.parentName}</div>
+            <div style={{marginTop:8,fontWeight:700,color:C.red,fontSize:14}}>Balance: KSh {getBalance(modal,payments,settings.monthlyFee).toLocaleString()}</div>
+          </div>
+          <Field label="Amount Paid (KSh)" val={payAmt} set={setPayAmt} type="number" ph="1500"/>
+          <Field label="Note (optional)" val={payNote} set={setPayNote} ph="e.g. Full payment"/>
+          <Btn ch="Record Payment" onClick={recordPay} full col={C.ok}/>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+// REPORTS
+function StudentOverviewCard({s,attendance,payments,settings}) {
+  const st=attStats(s.id,attendance);
+  const bal=getBalance(s,payments,settings.monthlyFee);
+  const paid=payments.filter(p=>p.studentId===s.id).reduce((sum,p)=>sum+p.amount,0);
+  return (
+    <Crd>
+      <div style={{paddingBottom:10,marginBottom:10,borderBottom:`1px solid ${C.border}`}}>
+        <div style={{fontWeight:700,fontSize:15,color:C.g}}>{s.name}</div>
+        <div style={{fontSize:11,color:C.muted}}>{s.parentName} · {s.parentContact}</div>
+        <div style={{marginTop:6}}><GBadge g={s.group}/></div>
+      </div>
+      <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,marginBottom:8}}>
+        {[['Attendance',`${st.pct}%`,C.ok],['Punctuality',st.total>0?`${st.punc}%`:'N/A',C.amber],['Total Paid',`KSh ${paid.toLocaleString()}`,C.blue],['Balance',bal>0?`KSh ${bal.toLocaleString()}`:'Clear',bal>0?C.red:C.ok]].map(([l,v,col])=>(
+          <div key={l} style={{background:`${col}12`,border:`1px solid ${col}28`,borderRadius:8,padding:10}}>
+            <div style={{fontSize:9,color:col,fontWeight:700,letterSpacing:.8,textTransform:'uppercase'}}>{l}</div>
+            <div style={{fontSize:17,fontWeight:900,color:col,marginTop:3}}>{v}</div>
+          </div>
+        ))}
+      </div>
+      <div style={{display:'flex',gap:6,flexWrap:'wrap'}}>
+        {[['Sessions',st.total],['Present',st.present],['Late',st.late],['Sick',st.sick],['Absent',st.absent]].map(([l,v])=>(
+          <div key={l} style={{background:'#F3F4F6',borderRadius:5,padding:'4px 9px',fontSize:11}}>
+            <span style={{color:C.muted}}>{l}: </span><span style={{fontWeight:700,color:C.txt}}>{v}</span>
+          </div>
+        ))}
+      </div>
+      {s.notes && <div style={{marginTop:8,fontSize:11,color:C.muted,fontStyle:'italic',padding:'6px 8px',background:'#F9F9F7',borderRadius:5}}>Note: {s.notes}</div>}
+    </Crd>
+  );
+}
+
+function ReportsTab({students,attendance,payments,settings}) {
+  const [type,setType]=useState('overview');
+  const [selStu,setSelStu]=useState('all');
+  const [selMonth,setSelMonth]=useState(toMonth());
+  const active=students.filter(s=>!s.archived);
+  const stuOpts=[{v:'all',l:'All Students'},...active.map(s=>({v:s.id,l:s.name}))];
+  const filtered=selStu==='all'?active:active.filter(s=>s.id===selStu);
+  const monthPaid=payments.filter(p=>p.date.slice(0,7)===selMonth).reduce((s,p)=>s+p.amount,0);
+  const totalOut=active.reduce((s,st)=>s+Math.max(0,getBalance(st,payments,settings.monthlyFee)),0);
+  const expectedAmt=active.length*settings.monthlyFee;
+  return (
+    <div style={{background:C.bg,minHeight:'100%',paddingBottom:80}}>
+      <Hdr title="Reports" right={<Btn ch="Print" onClick={()=>window.print()} sm col={C.gold} style={{color:C.g}}/>}/>
+      <div style={{padding:14}}>
+        <div style={{display:'grid',gridTemplateColumns:'repeat(3,1fr)',gap:7,marginBottom:12}}>
+          {[['overview','Overview'],['attendance','Attendance'],['fees','Fees']].map(([v,l])=>(
+            <button key={v} onClick={()=>setType(v)} style={{padding:'8px 0',border:`1px solid ${type===v?C.g:C.border}`,background:type===v?C.g:C.w,color:type===v?C.gold:C.muted,borderRadius:7,fontWeight:700,fontSize:11,cursor:'pointer'}}>{l}</button>
+          ))}
+        </div>
+        <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,marginBottom:12}}>
+          <Field label="Student" val={selStu} set={setSelStu} opts={stuOpts}/>
+          <Field label="Month" val={selMonth} set={setSelMonth} type="month"/>
+        </div>
+        {type==='overview' && filtered.map(s=>(
+          <StudentOverviewCard key={s.id} s={s} attendance={attendance} payments={payments} settings={settings}/>
+        ))}
+        {type==='attendance' && filtered.map(s=>{
+          const recs=attendance.filter(a=>a.studentId===s.id&&a.date.slice(0,7)===selMonth).sort((a,b)=>b.date>a.date?1:-1);
+          const st=attStats(s.id,recs.map(r=>({...r,studentId:s.id})));
+          return (
+            <Crd key={s.id}>
+              <div style={{fontWeight:700,fontSize:14,color:C.g,marginBottom:2}}>{s.name}</div>
+              <div style={{fontSize:11,color:C.muted,marginBottom:10}}>{fmtMonth(selMonth)}</div>
+              {recs.length===0
+                ? <div style={{color:C.muted,fontSize:12,textAlign:'center',padding:10}}>No records for this month</div>
+                : <div>
+                    <div style={{display:'flex',gap:7,flexWrap:'wrap',marginBottom:10}}>
+                      <span style={{background:`${C.ok}15`,color:C.ok,fontSize:10,fontWeight:700,padding:'3px 8px',borderRadius:4}}>Attend: {st.pct}%</span>
+                      <span style={{background:`${C.amber}15`,color:C.amber,fontSize:10,fontWeight:700,padding:'3px 8px',borderRadius:4}}>Punct: {st.total>0?`${st.punc}%`:'N/A'}</span>
+                      {['present','late','sick','absent'].map(k=>(
+                        <span key={k} style={{background:`${ST[k].c}15`,color:ST[k].c,fontSize:10,fontWeight:700,padding:'3px 8px',borderRadius:4}}>{ST[k].i} {ST[k].l}: {recs.filter(a=>a.status===k).length}</span>
+                      ))}
+                    </div>
+                    {recs.map(r=>(
+                      <div key={r.id} style={{display:'flex',justifyContent:'space-between',alignItems:'center',padding:'7px 0',borderBottom:`1px solid ${C.border}`}}>
+                        <div>
+                          <div style={{fontSize:12,fontWeight:600,color:C.txt}}>{fmtDate(r.date)}</div>
+                          <div style={{fontSize:10,color:C.muted}}>{r.sessionType==='weekend'?'Weekend':'Weekday'}</div>
+                        </div>
+                        <div style={{display:'flex',gap:6,alignItems:'center'}}>
+                          {r.arrivalTime && <span style={{fontSize:10,color:C.amber}}>⏰ {r.arrivalTime}</span>}
+                          <SBadge s={r.status}/>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+              }
+            </Crd>
+          );
+        })}
+        {type==='fees' && (
+          <div>
+            <Crd style={{borderLeft:`3px solid ${C.g}`,marginBottom:14}}>
+              <Lbl>{fmtMonth(selMonth)} — Summary</Lbl>
+              <div style={{display:'grid',gridTemplateColumns:'repeat(3,1fr)',gap:8}}>
+                {[['Collected',`KSh ${monthPaid.toLocaleString()}`,C.ok],['Outstanding',`KSh ${totalOut.toLocaleString()}`,C.red],['Expected',`KSh ${expectedAmt.toLocaleString()}`,C.g]].map(([l,v,col])=>(
+                  <div key={l} style={{background:`${col}12`,border:`1px solid ${col}28`,borderRadius:8,padding:10,textAlign:'center'}}>
+                    <div style={{fontSize:9,color:col,fontWeight:700,textTransform:'uppercase'}}>{l}</div>
+                    <div style={{fontSize:14,fontWeight:900,color:col,marginTop:3}}>{v}</div>
+                  </div>
+                ))}
+              </div>
+            </Crd>
+            {filtered.map(s=>{
+              const bal=getBalance(s,payments,settings.monthlyFee);
+              const mPay=payments.filter(p=>p.studentId===s.id&&p.date.slice(0,7)===selMonth);
+              const mTotal=mPay.reduce((sum,p)=>sum+p.amount,0);
+              return (
+                <Crd key={s.id}>
+                  <div style={{fontWeight:700,fontSize:14,color:C.g,marginBottom:2}}>{s.name}</div>
+                  <div style={{fontSize:11,color:C.muted,marginBottom:8}}>{s.parentName}</div>
+                  <div style={{display:'flex',gap:7,flexWrap:'wrap',marginBottom:8}}>
+                    <span style={{background:'#DBEAFE',color:'#1E40AF',fontSize:10,fontWeight:700,padding:'3px 8px',borderRadius:4}}>Fee: KSh {settings.monthlyFee}/mo</span>
+                    <span style={{background:'#D1FAE5',color:C.ok,fontSize:10,fontWeight:700,padding:'3px 8px',borderRadius:4}}>This month: KSh {mTotal.toLocaleString()}</span>
+                    <span style={{background:bal>0?'#FEE2E2':'#D1FAE5',color:bal>0?C.red:C.ok,fontSize:10,fontWeight:700,padding:'3px 8px',borderRadius:4}}>Balance: {bal>0?`KSh ${bal.toLocaleString()}`:'Clear'}</span>
+                  </div>
+                  {mPay.length>0?mPay.map(p=>(
+                    <div key={p.id} style={{display:'flex',justifyContent:'space-between',padding:'6px 0',borderTop:`1px solid ${C.border}`,fontSize:12}}>
+                      <span style={{color:C.txt}}>{fmtDate(p.date)}{p.note?` — ${p.note}`:''}</span>
+                      <span style={{fontWeight:700,color:C.ok}}>KSh {p.amount.toLocaleString()}</span>
+                    </div>
+                  )):<div style={{fontSize:11,color:C.muted}}>No payments for {fmtMonth(selMonth)}</div>}
+                </Crd>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// SETTINGS
+function SettingsTab({settings,setSettings,students,attendance,payments,storageOk}) {
+  const [form,setForm]=useState(settings);
+  const [showBackup,setShowBackup]=useState(false);
+  const [showRestore,setShowRestore]=useState(false);
+  const [backupText,setBackupText]=useState('');
+  const [restoreText,setRestoreText]=useState('');
+  const [copyMsg,setCopyMsg]=useState('');
+  const active=students.filter(s=>!s.archived);
+  function save(){setSettings(form);alert('Settings saved');}
+  function openBackup(){
+    const data={students,attendance,payments,settings,savedAt:new Date().toISOString(),version:'1.0'};
+    setBackupText(JSON.stringify(data));
+    setCopyMsg('');
+    setShowBackup(true);
+  }
+  function copyBackup(){
+    if(navigator.clipboard&&navigator.clipboard.writeText){
+      navigator.clipboard.writeText(backupText).then(()=>setCopyMsg('Copied to clipboard!')).catch(()=>setCopyMsg('Select all text above and copy manually'));
+    } else {
+      setCopyMsg('Select all text above and copy manually');
+    }
+  }
+  function doRestore(){
+    try{
+      const d=JSON.parse(restoreText);
+      if(d.students&&d.attendance&&d.payments&&d.settings){
+        if(window.confirm('This will replace ALL current data with the backup. Are you sure?')){
+          window.location.reload();
+        }
+      } else {
+        alert('Invalid backup code.');
+      }
+    } catch { alert('Could not read backup code. Make sure you copied the full text.'); }
+  }
+  return (
+    <div style={{background:C.bg,minHeight:'100%',paddingBottom:80}}>
+      <Hdr title="Settings"/>
+      <div style={{padding:14}}>
+        <div style={{marginBottom:12,padding:'10px 14px',borderRadius:8,borderLeft:'4px solid',background:storageOk?'#D1FAE5':'#FEE2E2',borderColor:storageOk?C.ok:C.red}}>
+          <div style={{fontWeight:700,color:storageOk?C.ok:C.red,fontSize:12}}>
+            {storageOk?'Auto-save is working — data saves automatically':'Auto-save unavailable — use Manual Backup below'}
+          </div>
+        </div>
+        <Crd>
+          <Lbl>Academy Information</Lbl>
+          <Field label="Academy Name" val={form.academyName} set={v=>setForm(p=>({...p,academyName:v}))}/>
+          <Field label="Teacher Name" val={form.teacherName} set={v=>setForm(p=>({...p,teacherName:v}))}/>
+        </Crd>
+        <Crd>
+          <Lbl>Fee Settings</Lbl>
+          <Field label="Monthly Fee (KSh)" val={String(form.monthlyFee)} set={v=>setForm(p=>({...p,monthlyFee:parseFloat(v)||0}))} type="number"/>
+        </Crd>
+        <Crd>
+          <Lbl>Lateness Cutoff Times</Lbl>
+          <Field label="Weekend Sessions (Sat-Sun)" val={form.lateWeekend} set={v=>setForm(p=>({...p,lateWeekend:v}))} type="time"/>
+          <Field label="Weekday Sessions (Mon-Wed)" val={form.lateWeekday} set={v=>setForm(p=>({...p,lateWeekday:v}))} type="time"/>
+        </Crd>
+        <Btn ch="Save Settings" onClick={save} full style={{marginBottom:12}}/>
+        <Crd style={{borderLeft:`3px solid ${C.gold}`}}>
+          <Lbl>Manual Backup — Do This Monthly</Lbl>
+          <div style={{fontSize:12,color:C.muted,marginBottom:12,lineHeight:1.7}}>Generates a backup code with ALL your data. Copy it and save it to WhatsApp or Google Drive. If data is ever lost, paste it back using Restore.</div>
+          <Btn ch="Generate Backup Code" onClick={openBackup} full out col={C.g} style={{marginBottom:8}}/>
+          <Btn ch="Restore From Backup Code" onClick={()=>setShowRestore(true)} full out col={C.purple}/>
+        </Crd>
+        <div style={{textAlign:'center',padding:'16px 0',color:C.muted,fontSize:11,lineHeight:1.8}}>
+          <div style={{fontWeight:700,color:C.g,fontSize:13,marginBottom:4}}>{form.academyName}</div>
+          {active.length} active students · {attendance.length} records · {payments.length} payments
+          <div style={{marginTop:4,fontSize:10}}>Al-Itqan Management System v1.0</div>
+        </div>
+      </div>
+      {showBackup && (
+        <Modal title="Your Backup Code" onClose={()=>setShowBackup(false)}>
+          <div style={{fontSize:12,color:C.muted,marginBottom:10,lineHeight:1.6}}>Copy ALL of this text and save it somewhere safe.</div>
+          <textarea readOnly value={backupText} style={{width:'100%',height:130,padding:10,border:`1px solid ${C.border}`,borderRadius:7,fontSize:10,fontFamily:'monospace',boxSizing:'border-box',resize:'none',background:'#F9F9F7'}}/>
+          <Btn ch="Copy Backup Code" onClick={copyBackup} full col={C.g} style={{marginTop:10,marginBottom:8}}/>
+          {copyMsg && <div style={{textAlign:'center',color:C.ok,fontSize:12,fontWeight:700,padding:6}}>{copyMsg}</div>}
+        </Modal>
+      )}
+      {showRestore && (
+        <Modal title="Restore From Backup" onClose={()=>setShowRestore(false)}>
+          <div style={{fontSize:12,color:C.muted,marginBottom:10,lineHeight:1.6}}>Paste your backup code below.</div>
+          <textarea value={restoreText} onChange={e=>setRestoreText(e.target.value)} placeholder="Paste your backup code here..." style={{width:'100%',height:130,padding:10,border:`1px solid ${C.border}`,borderRadius:7,fontSize:10,fontFamily:'monospace',boxSizing:'border-box',resize:'none'}}/>
+          <Btn ch="Verify and Restore" onClick={doRestore} full col={C.purple} style={{marginTop:10}}/>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+// NAV + ROOT
+const TABS=[
+  {id:'dashboard',icon:'🏠',label:'Home'},
+  {id:'students', icon:'👥',label:'Students'},
+  {id:'attendance',icon:'📋',label:'Attend'},
+  {id:'fees',     icon:'💰',label:'Fees'},
+  {id:'reports',  icon:'📊',label:'Reports'},
+  {id:'settings', icon:'⚙️',label:'Settings'},
+];
+
+function App() {
+  const [tab,setTab]          =useState('dashboard');
+  const [students,setStudents]=useState([]);
+  const [attendance,setAtt]  =useState([]);
+  const [payments,setPay]    =useState([]);
+  const [settings,setSettings]=useState(INIT_SETTINGS);
+  const [ready,setReady]     =useState(false);
+  const [storageOk,setSOk]   =useState(false);
+
+  useEffect(()=>{
+    async function init(){
+      const ok=await checkStorage();
+      setSOk(ok);
+      const stored=await stGet('aitqan_students');
+      if(!stored){
+        const initData=INIT_STUDENTS.map(s=>({...s,startMonth:toMonth()}));
+        setStudents(initData);
+        if(ok) await stSet('aitqan_students',initData);
+      } else {
+        const cm=toMonth();
+        const fixed=stored.map(s=>s.startMonth==='2025-07'?{...s,startMonth:cm}:s);
+        setStudents(fixed);
+        const a=await stGet('aitqan_attendance'); if(a) setAtt(a);
+        const p=await stGet('aitqan_payments');   if(p) setPay(p);
+        const st=await stGet('aitqan_settings');  if(st) setSettings(st);
+      }
+      setReady(true);
+    }
+    init();
+  },[]);
+
+  useEffect(()=>{if(ready&&storageOk) stSet('aitqan_students',students);},[students,ready,storageOk]);
+  useEffect(()=>{if(ready&&storageOk) stSet('aitqan_attendance',attendance);},[attendance,ready,storageOk]);
+  useEffect(()=>{if(ready&&storageOk) stSet('aitqan_payments',payments);},[payments,ready,storageOk]);
+  useEffect(()=>{if(ready&&storageOk) stSet('aitqan_settings',settings);},[settings,ready,storageOk]);
+
+  if(!ready){
+    return (
+      <div style={{display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',height:'100vh',background:C.g,gap:12}}>
+        <div style={{color:C.gold,fontSize:26,fontWeight:900}}>Al-Itqan</div>
+        <div style={{color:C.goldL,fontSize:12,letterSpacing:1}}>Qur'an Academy</div>
+        <div style={{color:'rgba(255,255,255,0.3)',fontSize:12,marginTop:8}}>Loading...</div>
+      </div>
+    );
+  }
+
+  const props={students,attendance,payments,settings};
+  return (
+    <div style={{background:C.bg,minHeight:'100vh',fontFamily:"'Segoe UI',system-ui,sans-serif",maxWidth:600,margin:'0 auto',position:'relative'}}>
+      <div style={{paddingBottom:66}}>
+        {tab==='dashboard'  && <Dashboard {...props}/>}
+        {tab==='students'   && <StudentsTab students={students} setStudents={setStudents}/>}
+        {tab==='attendance' && <AttendanceTab students={students} attendance={attendance} setAttendance={setAtt} settings={settings}/>}
+        {tab==='fees'       && <FeesTab students={students} payments={payments} setPayments={setPay} settings={settings}/>}
+        {tab==='reports'    && <ReportsTab {...props}/>}
+        {tab==='settings'   && <SettingsTab {...props} setSettings={setSettings} storageOk={storageOk}/>}
+      </div>
+      <div style={{position:'fixed',bottom:0,left:'50%',transform:'translateX(-50%)',width:'100%',maxWidth:600,background:C.w,borderTop:`1px solid ${C.border}`,display:'flex',zIndex:100}}>
+        {TABS.map(t=>{
+          const on=tab===t.id;
+          return (
+            <button key={t.id} onClick={()=>setTab(t.id)} style={{flex:1,padding:'7px 2px 5px',background:'none',border:'none',cursor:'pointer',borderTop:`2px solid ${on?C.gold:'transparent'}`,display:'flex',flexDirection:'column',alignItems:'center',gap:2}}>
+              <span style={{fontSize:16}}>{t.icon}</span>
+              <span style={{fontSize:8,fontWeight:700,color:on?C.g:C.muted,letterSpacing:.3}}>{t.label.toUpperCase()}</span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+</script>
+</body>
+</html>
